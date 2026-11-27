@@ -1,0 +1,10 @@
+{
+  "name": "cache-tax",
+  "version": "0.1.0",
+  "description": "Warns before a message that would re-read your whole conversation after the prompt cache went cold, with a token and cost estimate; /keepwarm keeps it warm while you are away",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "Kalin Yorgov"
+  },
+  "license": "MIT"
+}

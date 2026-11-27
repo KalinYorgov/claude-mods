@@ -1,0 +1,9 @@
+{
+  "name": "usage-meter",
+  "version": "0.1.0",
+  "description": "Five-hour and weekly limit usage in the status line, with toasts at 80% and 95%",
+  "author": {
+    "name": "Kalin Yorgov"
+  },
+  "license": "MIT"
+}

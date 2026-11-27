@@ -1,0 +1,49 @@
+# kalin-mods
+
+Claude Code mods (plugins that change Claude Code itself), written from scratch and small enough to read in one sitting. Each one is a single hooks module under `mods/<name>/hooks/register.tsx`. Read it before you install it.
+
+Needs Claude Code 2.1.287 or newer, in the terminal or the desktop app's Code tab.
+
+## The mods
+
+| Mod | What it does | Commands |
+| --- | --- | --- |
+| **file-tree** | A panel beside the chat listing every file Claude reads or edits this session, as a tree. Files being read or edited light up; edited files are marked `M` and turn green `✓` once git shows them committed. | `/files`, `/files clear` |
+| **savvy-progress** | A progress bar above the prompt while Claude works: task-list done/total when Claude keeps one, else elapsed time and tool calls. A live **Agents** panel lists every subagent with its model, tokens, elapsed time and estimated cost. | `/agents-panel` |
+| **cache-tax** | After the prompt cache has gone cold (5 minutes on an API key, 1 hour on a Claude plan), asks before you send a message that would re-read the whole conversation, with a token count and a cost estimate. A band warns 10 minutes before it goes cold. `/keepwarm` pings the cache just before it expires while you are away (stops after 4 h idle). | `/keepwarm [on\|off\|status]` |
+| **browser-pane** | A browser pane beside the chat: renders a page with headless Chrome (or Chromium, Brave, Edge) and shows it inline. Claude can open it too (`browser_preview` tool) after building a page. Reload, desktop/mobile width, scroll (macOS), open in your real browser. | `/browse <url> [mobile]` |
+| **usage-meter** | Five-hour and weekly limit usage in the status line, with a toast at 80% and 95%. | — |
+
+Cost figures are client-side estimates at Anthropic API list prices. On a Claude plan a cold message costs usage limits rather than dollars.
+
+The browser pane draws pictures through the kitty graphics protocol or iTerm2 inline images: Ghostty, kitty, WezTerm or iTerm2. Other terminals show the page's alt text.
+
+## Install
+
+At the prompt of a Claude Code terminal session:
+
+```
+/plugin install file-tree --marketplace KalinYorgov/claude-mods
+/plugin install savvy-progress --marketplace KalinYorgov/claude-mods
+/plugin install cache-tax --marketplace KalinYorgov/claude-mods
+/plugin install browser-pane --marketplace KalinYorgov/claude-mods
+/plugin install usage-meter --marketplace KalinYorgov/claude-mods
+```
+
+Answer `y` to add the marketplace the first time, then pick a scope (user scope loads it in every session).
+
+From a shell:
+
+```
+claude plugin install file-tree --marketplace KalinYorgov/claude-mods
+```
+
+In the desktop app, where `/plugin` does not run: click **+** next to the prompt box, then **Plugins**, **Add marketplace** with `KalinYorgov/claude-mods`, then **Add plugin**.
+
+To update later: `claude plugin marketplace update kalin-mods`, then `/reload-plugins`.
+
+## Developing
+
+Each mod has tests: `claude plugin test mods/<name>`. `claude plugin validate mods/<name>` checks it the way the engine loads it.
+
+MIT licensed.

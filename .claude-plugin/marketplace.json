@@ -1,0 +1,33 @@
+{
+  "name": "kalin-mods",
+  "owner": {
+    "name": "Kalin Yorgov"
+  },
+  "plugins": [
+    {
+      "name": "file-tree",
+      "source": "./mods/file-tree",
+      "description": "A file panel beside the chat showing which files Claude is reading, has edited, and which edits are committed (/files)"
+    },
+    {
+      "name": "savvy-progress",
+      "source": "./mods/savvy-progress",
+      "description": "A progress bar above the prompt (task list done/total, elapsed, tool calls) and a live panel of every subagent: model, tokens, estimated cost"
+    },
+    {
+      "name": "cache-tax",
+      "source": "./mods/cache-tax",
+      "description": "Warns before a message that would re-read your whole conversation after the prompt cache went cold, with a token and cost estimate; /keepwarm keeps it warm while you are away"
+    },
+    {
+      "name": "browser-pane",
+      "source": "./mods/browser-pane",
+      "description": "A browser pane beside the chat: /browse <url> renders the page with headless Chrome; Claude can open it too"
+    },
+    {
+      "name": "usage-meter",
+      "source": "./mods/usage-meter",
+      "description": "Five-hour and weekly limit usage in the status line, with toasts at 80% and 95%"
+    }
+  ]
+}

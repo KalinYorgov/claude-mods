@@ -1,0 +1,10 @@
+{
+  "name": "savvy-progress",
+  "version": "0.1.0",
+  "description": "A progress bar above the prompt (task list done/total, elapsed, tool calls) and a live panel of every subagent: model, tokens, estimated cost",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "Kalin Yorgov"
+  },
+  "license": "MIT"
+}
