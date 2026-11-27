@@ -12,7 +12,8 @@ const AGENTS: Record<View, string> = {
 }
 // Page time Chrome gets before the screenshot: lazy images and late scripts.
 const WAIT_MS = 10000
-// Screens rendered in one go, so scrolling is a crop of the same picture, not a new render.
+// Screens in the tall render that Down cuts from. The first screen is always
+// rendered at true size: a tall window stretches 100vh layouts.
 const SCREENS = 6
 const MAX_LINKS = 80
 const SEARCH = 'https://html.duckduckgo.com/html/?q='
@@ -31,7 +32,9 @@ const S = {
   links: [] as Link[],
   title: '',
   page: 0, // screens scrolled down
-  full: '', // the tall render
+  first: '', // screen 1 at true size
+  full: '', // the tall render for scrolling, made on the first Down
+  loadId: 0, // the newest load; an older one that finishes late is dropped
   shot: '', // the screen on show
   generation: 0,
   error: '',
@@ -89,7 +92,13 @@ function linksOf(html: string, base: string): Link[] {
     const raw = resolve(decode((m[1] ?? m[2] ?? '').trim()), base)
     // Search results wrap each link in a redirect: show where it really goes.
     const wrapped = /^https:\/\/duckduckgo\.com\/l\/\?uddg=([^&]+)/.exec(raw)?.[1]
-    const href = wrapped !== undefined ? decodeURIComponent(wrapped) : raw
+    let href = raw
+    try {
+      const target = wrapped !== undefined && base.startsWith(SEARCH) ? decodeURIComponent(wrapped) : ''
+      if (/^https?:\/\//i.test(target)) href = target
+    } catch {
+      // a malformed redirect stays as it is
+    }
     const label = /aria-label\s*=\s*"([^"]+)"/i.exec(m[0])?.[1] ?? ''
     const text = decode((m[3] ?? '').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim() || decode(label)
     if (href === '' || text === '' || seen.has(href) || href.replace(/#.*$/, '') === base.replace(/#.*$/, '')) continue
@@ -123,57 +132,100 @@ async function findBrowser($: Engine) {
   return S.browser
 }
 
-// One screen of the tall render, cut out by offset: scrolling never re-renders.
-async function showScreen($: Engine) {
-  if (S.full === '') return
-  const { width, height } = VIEWS[S.view]
-  S.generation += 1
-  const out = `${S.dir}/screen-${S.generation}.png`
-  const cut = S.canCrop
-    ? await $.process.run(['sips', '-c', String(height), String(width), '--cropOffset', String(S.page * height), '0', S.full, '--out', out])
-    : { exitCode: 1 }
-  if (cut.exitCode !== 0) await $.process.run(['cp', S.full, out])
-  S.shot = out
-  $.ui.invalidate('ui.render')
+async function folder($: Engine) {
+  if (S.dir !== '') return S.dir
+  const made = await $.process.run(['mktemp', '-d', '-t', 'claude-browser-pane.XXXXXX'])
+  if (made.exitCode !== 0 || made.stdout.trim() === '') throw new Error('Could not make a temporary folder.')
+  S.dir = made.stdout.trim()
+  return S.dir
 }
 
-// Headless Chrome renders SCREENS screens tall and, beside it, dumps the DOM for the links.
+function chromeFlags(view: View) {
+  return ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', `--user-agent=${AGENTS[view]}`, `--virtual-time-budget=${WAIT_MS}`]
+}
+
+function failure(ran: { exitCode: number; stderr: string }) {
+  return new Error(ran.stderr.split('\n').find((l: string) => l.trim() !== '') ?? `exit ${ran.exitCode}`)
+}
+
+// Screen 1 at true size and, beside it, Chrome's DOM dump for the title and links.
 async function load($: Engine) {
   if (S.url === '') return
+  const id = ++S.loadId
   S.isLoading = true
   S.error = ''
   $.ui.invalidate('ui.render')
   try {
     const browser = await findBrowser($)
     if (browser === undefined) throw new Error('No Chrome, Chromium, Brave or Edge found to render with.')
-    if (S.dir === '') {
-      const made = await $.process.run(['mktemp', '-d', '-t', 'claude-browser-pane.XXXXXX'])
-      if (made.exitCode !== 0 || made.stdout.trim() === '') throw new Error('Could not make a temporary folder.')
-      S.dir = made.stdout.trim()
-    }
-    const { width, height } = VIEWS[S.view]
-    const common = ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', `--user-agent=${AGENTS[S.view]}`, `--virtual-time-budget=${WAIT_MS}`]
+    const dir = await folder($)
+    const { url, view } = S
+    const { width, height } = VIEWS[view]
     S.generation += 1
-    const full = `${S.dir}/full-${S.generation}.png`
-    const url = S.url
+    const first = `${dir}/first-${S.generation}.png`
     const [shot, dom] = await Promise.all([
-      $.process.run([browser, ...common, `--window-size=${width},${height * screens()}`, `--screenshot=${full}`, url], { timeoutMs: 60000 }),
-      $.process.run([browser, ...common, `--window-size=${width},${height}`, '--dump-dom', url], { timeoutMs: 60000 }),
+      $.process.run([browser, ...chromeFlags(view), `--window-size=${width},${height}`, `--screenshot=${first}`, url], { timeoutMs: 60000 }),
+      $.process.run([browser, ...chromeFlags(view), `--window-size=${width},${height}`, '--dump-dom', url], { timeoutMs: 60000 }),
     ])
-    if (url !== S.url) return // navigated away meanwhile
-    if (shot.exitCode !== 0) throw new Error(shot.stderr.split('\n').find((l: string) => l.trim() !== '') ?? `exit ${shot.exitCode}`)
-    S.full = full
-    S.page = 0
+    if (id !== S.loadId) return
+    if (shot.exitCode !== 0) throw failure(shot)
     const html = dom.exitCode === 0 ? dom.stdout : ''
+    S.first = first
+    S.shot = first
+    S.full = ''
+    S.page = 0
     S.links = linksOf(html, url)
     S.title = decode(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? '').replace(/\s+/g, ' ').trim()
-    await showScreen($)
     // keep only recent captures
-    await $.process.run(['find', S.dir, '-name', '*.png', '-mmin', '+30', '-delete'])
+    await $.process.run(['find', dir, '-name', '*.png', '-mmin', '+30', '-delete'])
+  } catch (err) {
+    if (id === S.loadId) S.error = err instanceof Error ? err.message : String(err)
+  } finally {
+    if (id === S.loadId) S.isLoading = false
+    $.ui.invalidate('ui.render')
+  }
+}
+
+// Down cuts screens from one tall render, made on the first Down; a tall
+// window stretches 100vh layouts, so these screens are approximate.
+async function scroll($: Engine, by: number) {
+  const page = S.page + by
+  if (page < 0 || page >= screens() || S.first === '' || S.isLoading) return
+  if (page === 0) {
+    S.page = 0
+    S.shot = S.first
+    $.ui.invalidate('ui.render')
+    return
+  }
+  const id = S.loadId
+  const { url, view } = S
+  const { width, height } = VIEWS[view]
+  try {
+    if (S.full === '') {
+      S.isLoading = true
+      $.ui.invalidate('ui.render')
+      const browser = await findBrowser($)
+      if (browser === undefined) return
+      const full = `${await folder($)}/full-${++S.generation}.png`
+      const ran = await $.process.run(
+        [browser, ...chromeFlags(view), `--window-size=${width},${height * SCREENS}`, `--screenshot=${full}`, url],
+        { timeoutMs: 60000 },
+      )
+      if (id !== S.loadId) return
+      if (ran.exitCode !== 0) throw failure(ran)
+      S.full = full
+    }
+    const out = `${S.dir}/screen-${++S.generation}.png`
+    // sips measures a positive --cropOffset from the top; 0 would mean centred, never used here.
+    const cut = await $.process.run(['sips', '-c', String(height), String(width), '--cropOffset', String(page * height), '0', S.full, '--out', out])
+    if (id !== S.loadId) return
+    if (cut.exitCode !== 0) throw failure(cut)
+    S.page = page
+    S.shot = out
   } catch (err) {
     S.error = err instanceof Error ? err.message : String(err)
   } finally {
-    S.isLoading = false
+    if (id === S.loadId) S.isLoading = false
     $.ui.invalidate('ui.render')
   }
 }
@@ -202,13 +254,6 @@ async function step($: Engine, by: number) {
   await load($)
 }
 
-async function scroll($: Engine, by: number) {
-  const page = S.page + by
-  if (page < 0 || page >= screens()) return
-  S.page = page
-  await showScreen($)
-}
-
 async function setView($: Engine, view: View) {
   S.view = view
   await load($)
@@ -217,13 +262,6 @@ async function setView($: Engine, view: View) {
 async function openOutside($: Engine) {
   if (!/^https?:\/\//i.test(S.url)) return
   await $.process.run(S.isMac ? ['open', S.url] : ['xdg-open', S.url])
-}
-
-function linkList(limit: number) {
-  return S.links
-    .slice(0, limit)
-    .map((l, i) => `${i + 1}. ${l.text.slice(0, 80)} → ${l.href}`)
-    .join('\n')
 }
 
 export const register: Register = on => {
@@ -237,7 +275,7 @@ export const register: Register = on => {
       description:
         'Show a web page (http/https URL, localhost dev server or local HTML file path) in the ' +
         "person's browser pane beside the chat, so they can review it without leaving the terminal. " +
-        'Use after building or changing a page. Returns the page title and its links, not its content.',
+        'Use after building or changing a page. It does not return the page content.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -276,9 +314,9 @@ export const register: Register = on => {
     const url = typeof e.url === 'string' ? e.url : ''
     if (url === '') return { deny: 'No url given.' }
     await go($, url, e.mobile === true ? 'mobile' : 'desktop')
-    if (S.error) return { deny: `Could not render ${S.url}: ${S.error}` }
-    const links = S.links.length > 0 ? `\nLinks:\n${linkList(20)}` : ''
-    return { result: `Showing ${S.url} in the browser pane (${S.view}).${S.title ? ` Title: ${S.title}.` : ''}${links}` }
+    return S.error
+      ? { deny: `Could not render ${S.url}: ${S.error}` }
+      : { result: `Showing ${S.url} in the browser pane (${S.view}).` }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -322,7 +360,7 @@ export const register: Register = on => {
         {S.shot !== '' && (
           <Image key="page" source={{ file: S.shot, format: 'png', generation: S.generation }} columns={columns} rows={rows} alt={`screenshot of ${S.url}`} />
         )}
-        {S.shot !== '' && <Text dimColor>screen {S.page + 1} of {screens()}</Text>}
+        {S.shot !== '' && S.canCrop && <Text dimColor>screen {S.page + 1} of {screens()}{S.page > 0 ? ' (approximate)' : ''}</Text>}
         {S.links.length > 0 && <Text dimColor>Links ({S.links.length}), or /browse &lt;number&gt;:</Text>}
         {S.links.map((l, i) => (
           <Button key={`link-${i}`} label={`${i + 1}. ${l.text.slice(0, Math.max(10, columns - 8))}`} onPress={() => void go($, l.href)} />

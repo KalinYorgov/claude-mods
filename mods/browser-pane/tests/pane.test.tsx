@@ -29,16 +29,18 @@ test('the tool renders the page with the first browser it finds', async ($, on) 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const result = await $.tool.run({ tool: 'mcp__browser-pane__browser_preview', tool_use_id: 'u1', url: 'localhost:3000' })
 
-  expect(result.result).toContain('Showing http://localhost:3000 in the browser pane (desktop). Title: Demo.')
-  expect(result.result).toContain('1. About & us → http://localhost:3000/about')
-  expect(result.result).toContain('2. X → https://x.dev/a')
-  expect(result.result).not.toContain('Top')
+  // The page's title and links stay in the pane: nothing of the page reaches the model.
+  expect(result.result).toBe('Showing http://localhost:3000 in the browser pane (desktop).')
   expect(ran.some(argv => argv[0]?.includes('Brave Browser') && argv.includes('http://localhost:3000'))).toBe(true)
 
-  expect(ran.some(argv => argv.some(a => a === '--screenshot=/tmp/claude-browser-pane.test/full-1.png'))).toBe(true)
+  expect(ran.some(argv => argv.some(a => a === '--screenshot=/tmp/claude-browser-pane.test/first-1.png'))).toBe(true)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Image' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Demo' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', text: '1. About & us' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', text: '2. X' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', text: '3. Top' })).toBeUndefined()
   await ui.unmount()
 
   // Search words go to a search page; a link number follows that link.
