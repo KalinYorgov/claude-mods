@@ -16,7 +16,12 @@ test('the tool renders the page with the first browser it finds', async ($, on) 
   on('fs.exists', (_, e) => ({ value: String(e.path).includes('Brave') }))
   on('process.run', (_, e) => {
     ran.push([...e.argv])
-    const stdout = e.argv[0] === 'mktemp' ? '/tmp/claude-browser-pane.test\n' : ''
+    const stdout =
+      e.argv[0] === 'mktemp'
+        ? '/tmp/claude-browser-pane.test\n'
+        : e.argv.includes('--dump-dom')
+          ? '<html><title>Demo</title><a href="/about">About &amp; us</a><a href="https://x.dev/a"><span>X</span></a><a href="#top">Top</a></html>'
+          : ''
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -24,7 +29,10 @@ test('the tool renders the page with the first browser it finds', async ($, on) 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const result = await $.tool.run({ tool: 'mcp__browser-pane__browser_preview', tool_use_id: 'u1', url: 'localhost:3000' })
 
-  expect(result.result).toBe('Showing http://localhost:3000 in the browser pane (desktop).')
+  expect(result.result).toContain('Showing http://localhost:3000 in the browser pane (desktop). Title: Demo.')
+  expect(result.result).toContain('1. About & us → http://localhost:3000/about')
+  expect(result.result).toContain('2. X → https://x.dev/a')
+  expect(result.result).not.toContain('Top')
   expect(ran.some(argv => argv[0]?.includes('Brave Browser') && argv.includes('http://localhost:3000'))).toBe(true)
 
   expect(ran.some(argv => argv.some(a => a === '--screenshot=/tmp/claude-browser-pane.test/full-1.png'))).toBe(true)
@@ -32,6 +40,12 @@ test('the tool renders the page with the first browser it finds', async ($, on) 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Image' })).toBeDefined()
   await ui.unmount()
+
+  // Search words go to a search page; a link number follows that link.
+  await $.command.run({ command: 'browse', args: 'claude code mods', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+  expect(ran.some(argv => argv.includes('https://html.duckduckgo.com/html/?q=claude%20code%20mods'))).toBe(true)
+  await $.command.run({ command: 'browse', args: '2', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+  expect(ran.some(argv => argv.includes('https://x.dev/a'))).toBe(true)
 
   // Any other scheme never reaches the browser.
   const count = ran.length

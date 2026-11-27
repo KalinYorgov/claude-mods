@@ -1,7 +1,7 @@
 {
   "name": "browser-pane",
-  "version": "0.2.1",
-  "description": "A browser pane beside the chat: /browse <url> renders the page with headless Chrome; Claude can open it too",
+  "version": "0.3.0",
+  "description": "A browser pane beside the chat: address bar, search, clickable links, back/forward and scrolling over headless Chrome; Claude can open it too",
   "author": {
     "name": "Kalin Yorgov"
   },
