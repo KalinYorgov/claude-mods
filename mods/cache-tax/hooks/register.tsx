@@ -20,8 +20,8 @@ const PING =
 
 const cache = atom(
   { plugin: 'cache-tax', key: 'cache' } as const,
-  { warmAt: 0, ttlMs: ONE_HOUR, tokens: 0, model: '', now: 0, isKeepWarm: true, pings: 0 } as CacheState,
-  { shape: 'cache-1' },
+  { warmAt: 0, ttlMs: ONE_HOUR, tokens: 0, model: '', now: 0, keepWarm: 'auto', pings: 0 } as CacheState,
+  { shape: 'cache-2' },
 )
 
 // Anthropic API list prices, $ per million input tokens, and the cache read
@@ -58,6 +58,10 @@ const mins = (ms: number) => {
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}m`
 }
 
+// auto: ping a 1-hour cache (a Claude plan: a few pings an idle afternoon),
+// never a 5-minute one (an API key: a full-context read every few minutes).
+const pings = (s: CacheState) => s.keepWarm === 'on' || (s.keepWarm === 'auto' && s.ttlMs === ONE_HOUR)
+
 const isCold = (s: CacheState) => s.warmAt > 0 && s.now - s.warmAt >= s.ttlMs
 
 function costLine(s: CacheState) {
@@ -81,22 +85,28 @@ async function tick($: Engine) {
     return
   }
   const lead = PING_LEAD_MS[s.ttlMs] ?? 60 * 1000
-  const shouldPing = s.isKeepWarm && age >= s.ttlMs - lead && now - lastTurn < MAX_IDLE_MS
+  const shouldPing = pings(s) && age >= s.ttlMs - lead && now - lastTurn < MAX_IDLE_MS
   if (!shouldPing) {
-    $.ui.status(`cache: warm, ${mins(s.ttlMs - age)} left${s.isKeepWarm ? ' · keepwarm' : ''}`)
+    $.ui.status(`cache: warm, ${mins(s.ttlMs - age)} left${pings(s) ? ' · keepwarm' : ''}`)
     return
   }
 
   isPinging = true
   try {
     const startedAt = await $.clock.now()
-    const reply = await $.model.fork({ prompt: PING, effort: 'low' })
-    if (reply.isAnswered && reply.usage.cache_read_input_tokens > 0) {
+    // No `effort` here: a fork at another level than the main thread's can write
+    // a cache entry of its own instead of refreshing the main one.
+    const reply = await $.model.fork({ prompt: PING })
+    const hit =
+      reply.isAnswered &&
+      reply.usage.cache_read_input_tokens >= s.tokens * 0.8 &&
+      reply.usage.cache_creation_input_tokens < s.tokens * 0.2
+    if (hit) {
       const p = await update($, cache, c => ({ ...c, warmAt: startedAt, pings: c.pings + 1 }))
       $.ui.status(`cache: kept warm (${p.pings} ping${p.pings === 1 ? '' : 's'})`)
     } else {
       // A ping that missed the cache warms nothing; stop rather than pay again.
-      await update($, cache, c => ({ ...c, isKeepWarm: false }))
+      await update($, cache, c => ({ ...c, keepWarm: 'off' as const }))
       const why = reply.isAnswered ? 'the ping missed the cache' : reply.reason
       $.ui.toast(`cache-tax: keepwarm paused (${why}). /keepwarm on to retry.`)
     }
@@ -110,7 +120,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'keepwarm',
-      description: 'Keep the prompt cache warm while idle: /keepwarm [on|off|status]',
+      description: 'Keep the prompt cache warm while idle: /keepwarm [on|off|auto|status]',
     })
     $.clock.every(30 * 1000, () => void tick($))
     return next(e)
@@ -173,7 +183,7 @@ export const register: Register = on => {
         { header: 'Cache tax', options: ['Send it', 'Not now'] },
       )
     } catch {
-      return next(e) // dismissed, or nobody to ask: never block the person
+      answer = 'Not now' // Esc: hold it back rather than spend
     }
     if (answer === 'Not now') {
       void $.prompt.fill({ text: e.text, mode: 'replace' })
@@ -198,8 +208,8 @@ export const register: Register = on => {
     ) : (
       <Box>
         <Text dimColor>Cache goes cold in {mins(left)}. </Text>
-        {!s.isKeepWarm && (
-          <Button key="keepwarm" label="Keep warm" onPress={() => update($, cache, c => ({ ...c, isKeepWarm: true }))} />
+        {!pings(s) && (
+          <Button key="keepwarm" label="Keep warm" onPress={() => update($, cache, c => ({ ...c, keepWarm: 'on' as const }))} />
         )}
       </Box>
     )
@@ -211,13 +221,13 @@ export const register: Register = on => {
     const s = await update($, cache, c => ({
       ...c,
       now,
-      isKeepWarm: arg === 'on' ? true : arg === 'off' ? false : arg === '' ? !c.isKeepWarm : c.isKeepWarm,
+      keepWarm: arg === 'on' || arg === 'off' || arg === 'auto' ? arg : arg === '' ? (pings(c) ? ('off' as const) : ('on' as const)) : c.keepWarm,
     }))
     const state =
       s.warmAt === 0 ? 'nothing cached yet' : isCold(s) ? 'cold' : `warm, ${mins(s.ttlMs - (now - s.warmAt))} left`
     return {
       text:
-        `keepwarm is ${s.isKeepWarm ? 'on' : 'off'}. Cache: ${state} ` +
+        `keepwarm is ${s.keepWarm}${s.keepWarm === 'auto' ? ` (auto pings only a 1-hour cache: ${pings(s) ? 'pinging' : 'not pinging'})` : ''}. Cache: ${state} ` +
         `(${s.ttlMs === ONE_HOUR ? '1-hour' : '5-minute'} lifetime). Pings since your last turn: ${s.pings}. ` +
         `Pings stop after ${MAX_IDLE_MS / ONE_HOUR}h idle.` +
         (s.warmAt > 0 ? ` A cold message ${costLine(s)}.` : ''),

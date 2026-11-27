@@ -1,7 +1,6 @@
 import type { EngineInterface as Engine, Register } from 'claude-code'
 
 const PANE = 'browser'
-const DIR = '/tmp/claude-browser-pane'
 const VIEWS = { desktop: { width: 1280, height: 800 }, mobile: { width: 390, height: 844 } } as const
 type View = keyof typeof VIEWS
 
@@ -20,12 +19,15 @@ const S = {
   browser: undefined as string | undefined, // resolved once
   isMac: false,
   canCrop: false, // macOS `sips` crops the tall screenshot into one screen
+  dir: '', // a private mktemp -d folder for the screenshots, made once
 }
 
+// Only web pages and local files: no other scheme reaches the browser or the OS opener.
 function normalise(raw: string) {
   const s = raw.trim()
   if (s === '') return ''
-  if (/^[a-z]+:\/\//i.test(s)) return s
+  if (/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(s) && !/^(https?|file):\/\//i.test(s)) return ''
+  if (/^(https?|file):\/\//i.test(s)) return s
   if (/^(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?/i.test(s)) return `http://${s}`
   if (s.startsWith('/')) return `file://${s}`
   return `https://${s}`
@@ -69,14 +71,18 @@ async function capture($: Engine) {
   // sips crops around the centre, so render 2p+1 screens and keep the middle one: screen p
   const tall = height * (2 * page + 1)
   S.generation += 1
-  const full = `${DIR}/full-${S.generation}.png`
-  const out = `${DIR}/${S.view}-${S.generation}.png`
-  try {
+    try {
     const browser = await findBrowser($)
     if (browser === undefined) {
       throw new Error('No Chrome, Chromium, Brave or Edge found to render with.')
     }
-    await $.process.run(['mkdir', '-p', DIR])
+    if (S.dir === '') {
+      const made = await $.process.run(['mktemp', '-d', '-t', 'claude-browser-pane.XXXXXX'])
+      if (made.exitCode !== 0 || made.stdout.trim() === '') throw new Error('Could not make a temporary folder.')
+      S.dir = made.stdout.trim()
+    }
+    const full = `${S.dir}/full-${S.generation}.png`
+    const out = `${S.dir}/${S.view}-${S.generation}.png`
     const ran = await $.process.run(
       [browser, '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run',
         `--window-size=${width},${tall}`, '--virtual-time-budget=4000', `--screenshot=${full}`, S.url],
@@ -91,7 +97,7 @@ async function capture($: Engine) {
     }
     S.shot = out
     // keep only recent captures
-    await $.process.run(['find', DIR, '-name', '*.png', '-mmin', '+30', '-delete'])
+    await $.process.run(['find', S.dir, '-name', '*.png', '-mmin', '+30', '-delete'])
   } catch (err) {
     S.error = err instanceof Error ? err.message : String(err)
   } finally {
@@ -101,7 +107,13 @@ async function capture($: Engine) {
 }
 
 async function go($: Engine, target: string, nextView?: View) {
-  S.url = normalise(target)
+  const url = normalise(target)
+  if (url === '') {
+    S.error = `Only http, https and file URLs open here: ${target.slice(0, 80)}`
+    return
+  }
+  S.error = ''
+  S.url = url
   S.page = 0
   if (nextView) S.view = nextView
   await $.ui.open({ id: PANE, title: 'Browser' })
@@ -109,7 +121,7 @@ async function go($: Engine, target: string, nextView?: View) {
 }
 
 async function openOutside($: Engine) {
-  if (S.url === '') return
+  if (!/^https?:\/\//i.test(S.url)) return
   await $.process.run(S.isMac ? ['open', S.url] : ['xdg-open', S.url])
 }
 

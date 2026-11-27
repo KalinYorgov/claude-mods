@@ -44,11 +44,13 @@ async function mark($: Engine, path: string, status: FileStatus) {
 async function settleCommits($: Engine) {
   const { repo } = await read($, root)
   if (repo === '') return
-  const list = await read($, files)
-  if (!list.some(f => f.status === 'edited')) return
-  const ran = await $.process.run(['git', '-C', repo, 'status', '--porcelain', '-z', '--untracked-files=all'], {
-    timeoutMs: 10000,
-  })
+  const edited = (await read($, files)).filter(f => f.status === 'edited' && f.path.startsWith(`${repo}/`))
+  if (edited.length === 0) return
+  // --ignored: an edited file git ignores is never "committed".
+  const ran = await $.process.run(
+    ['git', '-C', repo, 'status', '--porcelain', '-z', '--untracked-files=all', '--ignored', '--', ...edited.map(f => f.path)],
+    { timeoutMs: 10000 },
+  )
   if (ran.exitCode !== 0) return
   const dirty = new Set(
     ran.stdout

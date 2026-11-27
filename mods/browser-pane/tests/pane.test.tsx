@@ -16,7 +16,8 @@ test('the tool renders the page with the first browser it finds', async ($, on) 
   on('fs.exists', (_, e) => ({ value: String(e.path).includes('Brave') }))
   on('process.run', (_, e) => {
     ran.push([...e.argv])
-    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    const stdout = e.argv[0] === 'mktemp' ? '/tmp/claude-browser-pane.test\n' : ''
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
 
@@ -26,7 +27,15 @@ test('the tool renders the page with the first browser it finds', async ($, on) 
   expect(result.result).toBe('Showing http://localhost:3000 in the browser pane (desktop).')
   expect(ran.some(argv => argv[0]?.includes('Brave Browser') && argv.includes('http://localhost:3000'))).toBe(true)
 
+  expect(ran.some(argv => argv.some(a => a === '--screenshot=/tmp/claude-browser-pane.test/full-1.png'))).toBe(true)
+
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Image' })).toBeDefined()
   await ui.unmount()
+
+  // Any other scheme never reaches the browser.
+  const count = ran.length
+  const refused = await $.tool.run({ tool: 'mcp__browser-pane__browser_preview', tool_use_id: 'u2', url: 'javascript:alert(1)' })
+  expect(refused.deny).toContain('Only http, https and file')
+  expect(ran.length).toBe(count)
 })

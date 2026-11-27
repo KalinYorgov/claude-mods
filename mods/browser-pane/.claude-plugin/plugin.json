@@ -1,6 +1,6 @@
 {
   "name": "browser-pane",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A browser pane beside the chat: /browse <url> renders the page with headless Chrome; Claude can open it too",
   "author": {
     "name": "Kalin Yorgov"

@@ -7,7 +7,8 @@ export type CacheState = {
   tokens: number
   model: string
   now: number
-  isKeepWarm: boolean
+  /** auto pings only a 1-hour cache; on pings any; off never. */
+  keepWarm: 'auto' | 'on' | 'off'
   pings: number
 }
 

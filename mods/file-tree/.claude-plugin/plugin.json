@@ -1,6 +1,6 @@
 {
   "name": "file-tree",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A file panel beside the chat showing which files Claude is reading, has edited, and which edits are committed (/files)",
   "types": "./types/index.d.ts",
   "author": {
